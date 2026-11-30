@@ -21,7 +21,6 @@
     rubocop
 
     # Linter
-    hadolint
     shellcheck
 
     # Tool richiesti da plugin neovim

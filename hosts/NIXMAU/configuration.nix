@@ -80,10 +80,6 @@
       # Restart the dms systemd service automatically when the NixOS config changes.
       restartIfChanged = true;
     };
-    enableClipboardPaste = true;
-    enableSystemMonitoring = true;
-    # Audio wavelength visualiser disabled (no use case on desktop).
-    enableAudioWavelength = false;
   };
 
   # XDG portals: hyprland per Hyprland, gtk per file picker, wlr per Sway (screen sharing).
@@ -117,6 +113,13 @@
     alsa.support32Bit = true;
     # PulseAudio compatibility layer so apps that use libpulse still work.
     pulse.enable = true;
+    # module-x11-bell crashes the whole pipewire daemon (SEGV) whenever the X11
+    # connection hits an I/O error, killing all audio including microphone input.
+    extraConfig.pipewire."10-disable-x11-bell" = {
+      "context.properties" = {
+        "module.x11.bell" = false;
+      };
+    };
   };
 
   # Remove these two lines if the desktop board has no Bluetooth chip.

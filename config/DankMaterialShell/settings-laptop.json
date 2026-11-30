@@ -402,14 +402,8 @@
       "enabled": true,
       "position": 0,
       "screenPreferences": [
-        {
-          "name": "eDP-1",
-          "model": "BOE 0x091D"
-        },
-        {
-          "name": "DP-3",
-          "model": "DELL 1909W"
-        }
+        "eDP-1",
+        "DP-3"
       ],
       "showOnLastDisplay": true,
       "leftWidgets": [
