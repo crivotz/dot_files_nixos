@@ -701,5 +701,8 @@
       ]
     }
   ],
-  "barElevationEnabled": false
+  "barElevationEnabled": false,
+  "dmsWindowsFloatingSeeded": [
+    "hyprland"
+  ]
 }

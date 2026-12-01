@@ -9,14 +9,14 @@ let
   # non da questo script: prima la si delegava a Hyprland via bindl + polling
   # DRM/hyprctl, ma la sospensione a volte non partiva affatto, lasciando il
   # portatile acceso e surriscaldato a coperchio chiuso.
-  # Lo stato desiderato viene scritto in monitors-dynamic.conf (sourced dal config
+  # Lo stato desiderato viene scritto in monitors-dynamic.lua (caricato dal config
   # sotto) e applicato con `hyprctl reload`, così sopravvive a reload successivi
   # (es. innescati da dms/matugen), a differenza di un semplice `hyprctl keyword`.
   hyprLidSync = pkgs.writeShellScript "hypr-lid-sync" ''
     set -uo pipefail
 
     STATE_DIR="$HOME/.local/state/hypr"
-    DYNAMIC_CONF="$STATE_DIR/monitors-dynamic.conf"
+    DYNAMIC_CONF="$STATE_DIR/monitors-dynamic.lua"
     mkdir -p "$STATE_DIR"
 
     lid_closed() {
@@ -32,9 +32,9 @@ let
     }
 
     if lid_closed && other_monitor_active; then
-      desired='monitor = eDP-1,disable'
+      desired='hl.monitor({ output = "eDP-1", disabled = true })'
     else
-      desired='monitor = eDP-1,preferred,auto,1'
+      desired='hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1 })'
     fi
 
     current=""
@@ -44,7 +44,7 @@ let
       echo "$desired" > "$DYNAMIC_CONF"
       hyprctl reload >/dev/null 2>&1
 
-      if [ "$desired" = 'monitor = eDP-1,disable' ]; then
+      if [ "$desired" = 'hl.monitor({ output = "eDP-1", disabled = true })' ]; then
         hyprctl dispatch focusmonitor DP-3 >/dev/null 2>&1
         hyprctl dispatch moveworkspacetomonitor 1 DP-3 >/dev/null 2>&1
       else
@@ -73,13 +73,16 @@ let
   '';
 in
 {
-  # Force-overwrite hyprland.conf se esiste già come file non gestito da HM.
-  xdg.configFile."hypr/hyprland.conf".force = true;
+  # Hyprland ≥ 0.55 usa la configurazione Lua: hyprland.lua ha la precedenza su
+  # hyprland.conf. La parte condivisa con il desktop sta in hyprland-common.lua
+  # (caricata via extraLuaFiles), qui solo ciò che è specifico del laptop.
+  # Se Hyprland rigenera un hyprland.lua di esempio non gestito, va sovrascritto.
+  xdg.configFile."hypr/hyprland.lua".force = true;
 
-  # monitors-dynamic.conf (sourced sotto) è scritto a runtime da hyprLidSync e viene
-  # applicato da Hyprland in modo sincrono al parsing del config, PRIMA che l'exec-once
+  # monitors-dynamic.lua (caricato sotto) è scritto a runtime da hyprLidSync e viene
+  # applicato da Hyprland in modo sincrono al parsing del config, PRIMA che l'autostart
   # di hyprLidWatch possa risincronizzarlo con lo stato reale di coperchio/monitor
-  # esterni. Un "disable" lasciato lì da una sessione precedente (es. ufficio, coperchio
+  # esterni. Un "disabled" lasciato lì da una sessione precedente (es. ufficio, coperchio
   # chiuso) sopravvivrebbe quindi a un riavvio a freddo altrove, spegnendo l'unico
   # monitor del portatile prima ancora che lo script possa correggerlo (e mandando in
   # crash dms/quickshell per assenza di output). Per questo il default sicuro va
@@ -87,250 +90,86 @@ in
   # ricalcolerà comunque correttamente non appena Hyprland è avviato.
   home.activation.hyprLidState = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     mkdir -p "$HOME/.local/state/hypr"
-    echo 'monitor = eDP-1,preferred,auto,1' > "$HOME/.local/state/hypr/monitors-dynamic.conf"
+    echo 'hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1 })' > "$HOME/.local/state/hypr/monitors-dynamic.lua"
   '';
 
   wayland.windowManager.hyprland = {
     enable = true;
     xwayland.enable = true;
     systemd.enable = true;
-    configType = "hyprlang";
-    # Di default home-manager sposta le righe "source" in cima al file generato.
-    # Qui serve l'opposto: monitors-dynamic.conf (sourced in settings.source
-    # sotto) deve stare DOPO la lista statica "monitor" perché la sua regola
-    # per eDP-1 vinca.
-    sourceFirst = false;
+    configType = "lua";
 
-    settings = {
-      # Laptop monitor layout.
-      # Il portatile viaggia (ufficio con monitor fissi, ma anche clienti con
-      # monitor sconosciuti), quindi il matching è per IDENTITÀ del monitor
-      # (`desc:marca modello seriale`, da `hyprctl monitors -j`) invece che per
-      # nome porta — un nome porta (DP-3/4/5) può finire su un monitor diverso
-      # da quello previsto appena cambia cosa è collegato o l'ordine di attacco.
-      #
-      # Postazione ufficio: Philips + 2x Dell P2017H + Dell 1909W in portrait,
-      # tutti matchati per identità (desc) invece che per nome porta.
-      monitor = [
-        "desc:Philips Consumer Electronics Company PHL 223V5 UK01737032877,preferred,auto,1"
-        "desc:Dell Inc. DELL 1909W 0VHT607PCT0U,1440x900@60,0x0,1,transform,1"
-        "desc:Dell Inc. DELL P2017H T1XJV64G0M3T,1600x900@60,900x0,1"
-        "desc:Dell Inc. DELL P2017H T1XJV64G0EST,1600x900@60,2500x0,1"
+    extraLuaFiles."hyprland-common" = ./hyprland-common.lua;
 
-        # Fallback per qualunque monitor non riconosciuto sopra (es. da cliente): auto.
-        ",preferred,auto,1"
-
-        "eDP-1,preferred,auto,1"
-      ];
-
-      # Stato dinamico di eDP-1 (attivo/disabilitato), gestito da hyprLidSync.
-      # Va DOPO la lista statica sopra così la sua regola per eDP-1 vince.
-      source = "~/.local/state/hypr/monitors-dynamic.conf";
-
-      general = {
-        gaps_in = 5;
-        gaps_out = 5;
-        border_size = 4;
-        "col.active_border" = "rgba(7aa2f7ff)";
-        "col.inactive_border" = "rgba(595959aa)";
-        layout = "dwindle";
-        resize_on_border = true;
-      };
-
-      decoration = {
-        rounding = 8;
-        blur = {
-          enabled = true;
-          size = 3;
-          passes = 1;
-        };
-        shadow.enabled = false;
-      };
-
-      animations = {
-        enabled = true;
-        bezier = "ease, 0.05, 0.9, 0.1, 1.05";
-        animation = [
-          "windows, 1, 5, ease"
-          "windowsOut, 1, 5, default, popin 80%"
-          "border, 1, 8, default"
-          "fade, 1, 5, default"
-          "workspaces, 1, 4, default"
-        ];
-      };
-
-      dwindle = {
-        preserve_split = true;
-      };
-
-      misc = {
-        force_default_wallpaper = 0;
-        disable_hyprland_logo = true;
-      };
-
-      input = {
-        kb_layout = "it,it";
-        kb_variant = ",nodeadkeys";
-        kb_options = "grp:alt_shift_toggle,ctrl:nocaps";
-        follow_mouse = 1;
-        sensitivity = 0;
-        touchpad = {
-          natural_scroll = true;
-          tap-to-click = true;
-        };
-      };
-
-      # dms viene avviato dal suo servizio systemd (programs.dms-shell.systemd.enable = true).
-      "exec-once" = [
-        "syncthing serve --no-browser --logfile=default"
-        "wl-paste --watch cliphist store"
-        "${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1"
-        # Nixdatifier: app standalone + tray icon (generazioni, update flake, store Nix).
-        "nixdatifier --autostart"
-        # Sincronizza subito lo stato di eDP-1 in base al coperchio, poi resta in
-        # ascolto per ri-sincronizzare quando i monitor esterni compaiono/spariscono
-        # (vedi definizione di hyprLidWatch sopra).
-        "${hyprLidWatch}"
-      ];
-
-      bind = [
-        # Navigazione finestre (vim-style, speculare a sway.nix)
-        "SUPER, H, movefocus, l"
-        "SUPER, J, movefocus, d"
-        "SUPER, K, movefocus, u"
-        "SUPER, L, movefocus, r"
-        "SUPER, left, movefocus, l"
-        "SUPER, down, movefocus, d"
-        "SUPER, up, movefocus, u"
-        "SUPER, right, movefocus, r"
-
-        # Spostamento finestre
-        "SUPER SHIFT, H, movewindow, l"
-        "SUPER SHIFT, J, movewindow, d"
-        "SUPER SHIFT, K, movewindow, u"
-        "SUPER SHIFT, L, movewindow, r"
-        "SUPER SHIFT, left, movewindow, l"
-        "SUPER SHIFT, down, movewindow, d"
-        "SUPER SHIFT, up, movewindow, u"
-        "SUPER SHIFT, right, movewindow, r"
-
-        # Layout
-        "SUPER, F, fullscreen, 0"
-        "SUPER SHIFT, SPACE, togglefloating,"
-        "SUPER, E, layoutmsg, togglesplit"
-        "SUPER, S, fullscreen, 1"
-        "SUPER, TAB, changegroupactive, f"
-        "SUPER SHIFT, TAB, changegroupactive, b"
-        "SUPER, R, submap, resize"
-
-        # Azioni sistema
-        "SUPER, RETURN, exec, ghostty"
-        "SUPER, N, exec, nautilus"
-        "SUPER, C, exec, brave"
-        "SUPER SHIFT, Q, killactive,"
-        "SUPER SHIFT, C, exec, hyprctl reload"
-        "SUPER SHIFT, E, exit,"
-
-        # DankMaterialShell — stesse chiamate di sway.nix
-        "SUPER, SPACE, exec, dms ipc call spotlight toggle"
-        "SUPER, V, exec, dms ipc call clipboard toggle"
-        "SUPER, M, exec, dms ipc call processlist focusOrToggle"
-        "SUPER, comma, exec, dms ipc call settings focusOrToggle"
-
-        # Lock screen
-        "SUPER SHIFT, L, exec, dms ipc call lock lock"
-
-        # 1Password quick access
-        "CTRL SHIFT, SPACE, exec, 1password --quick-access"
-
-        # Screenshot → clipboard
-        "SUPER, P, exec, grim -g \"$(slurp -d)\" - | wl-copy"
-        "SUPER SHIFT, P, exec, grim -g \"$(slurp)\" - | wl-copy"
-        "SUPER ALT, P, exec, grim - | wl-copy"
-
-        # Screenshot → file ~/Pictures/Screenshots/ (+ copia in clipboard)
-        "SUPER SHIFT, S, exec, bash -c 'mkdir -p ~/Pictures/Screenshots; F=~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png; grimshot save area \"$F\" && wl-copy < \"$F\"'"
-        "SUPER CTRL, S, exec, bash -c 'mkdir -p ~/Pictures/Screenshots; F=~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png; grim \"$F\" && wl-copy < \"$F\"'"
-
-        # Tasti speciali tastiera
-        ", XF86HomePage, exec, brave"
-        ", XF86Explorer, exec, nautilus"
-        ", XF86Calculator, exec, gnome-calculator"
-
-        # Workspace
-        "SUPER, 1, workspace, 1"
-        "SUPER, 2, workspace, 2"
-        "SUPER, 3, workspace, 3"
-        "SUPER, 4, workspace, 4"
-        "SUPER, 5, workspace, 5"
-        "SUPER, 6, workspace, 6"
-        "SUPER, 7, workspace, 7"
-        "SUPER, 8, workspace, 8"
-        "SUPER, 9, workspace, 9"
-        "SUPER, 0, workspace, 10"
-        "SUPER SHIFT, 1, movetoworkspace, 1"
-        "SUPER SHIFT, 2, movetoworkspace, 2"
-        "SUPER SHIFT, 3, movetoworkspace, 3"
-        "SUPER SHIFT, 4, movetoworkspace, 4"
-        "SUPER SHIFT, 5, movetoworkspace, 5"
-        "SUPER SHIFT, 6, movetoworkspace, 6"
-        "SUPER SHIFT, 7, movetoworkspace, 7"
-        "SUPER SHIFT, 8, movetoworkspace, 8"
-        "SUPER SHIFT, 9, movetoworkspace, 9"
-        "SUPER SHIFT, 0, movetoworkspace, 10"
-      ];
-
-      # Mouse: drag floating con Mod+click-sx, resize con Mod+click-dx
-      bindm = [
-        "SUPER, mouse:272, movewindow"
-        "SUPER, mouse:273, resizewindow"
-      ];
-
-      # Audio e luminosità via dms (speculare a sway.nix)
-      bindel = [
-        ", XF86AudioRaiseVolume, exec, dms ipc call audio increment 3"
-        ", XF86AudioLowerVolume, exec, dms ipc call audio decrement 3"
-        ", XF86MonBrightnessUp, exec, dms ipc call brightness increment 5"
-        ", XF86MonBrightnessDown, exec, dms ipc call brightness decrement 5"
-      ];
-
-      bindl = [
-        ", XF86AudioMute, exec, dms ipc call audio mute"
-        # Lid switch: hyprLidSync applica/disapplica eDP-1 (idempotente, sopravvive a
-        # reload) SOLO se un altro monitor è già attivo (dock), puramente per il layout
-        # degli output. La sospensione vera e propria (incluso il non-sospendere quando
-        # docked) è gestita da systemd-logind, non da qui — vedi hosts/NIXMAULT/configuration.nix.
-        # Il lock schermo prima di una sospensione reale lo fa già hypridle via before_sleep_cmd.
-        ", switch:on:Lid Switch, exec, ${hyprLidSync}"
-        ", switch:off:Lid Switch, exec, ${hyprLidSync}"
-      ];
-
-    };
-
-    # Submap resize — entra con SUPER+R, esci con Return o Escape
     extraConfig = ''
-      hl.window_rule({ match = { class = "org.gnome.Calculator" }, float = true })
-      hl.window_rule({ match = { title = ".*About.*" }, float = true })
-      hl.window_rule({ match = { title = "pop-up" }, float = true })
+      -- Laptop monitor layout.
+      -- Il portatile viaggia (ufficio con monitor fissi, ma anche clienti con
+      -- monitor sconosciuti), quindi il matching è per IDENTITÀ del monitor
+      -- (`desc:marca modello seriale`, da `hyprctl monitors -j`) invece che per
+      -- nome porta — un nome porta (DP-3/4/5) può finire su un monitor diverso
+      -- da quello previsto appena cambia cosa è collegato o l'ordine di attacco.
+      --
+      -- Postazione ufficio: Philips + 2x Dell P2017H + Dell 1909W in portrait,
+      -- tutti matchati per identità (desc) invece che per nome porta.
+      hl.monitor({ output = "desc:Philips Consumer Electronics Company PHL 223V5 UK01737032877", mode = "preferred", position = "auto", scale = 1 })
+      hl.monitor({ output = "desc:Dell Inc. DELL 1909W 0VHT607PCT0U", mode = "1440x900@60", position = "0x0",   scale = 1, transform = 1 })
+      hl.monitor({ output = "desc:Dell Inc. DELL P2017H T1XJV64G0M3T", mode = "1600x900@60", position = "900x0",  scale = 1 })
+      hl.monitor({ output = "desc:Dell Inc. DELL P2017H T1XJV64G0EST", mode = "1600x900@60", position = "2500x0", scale = 1 })
+
+      -- Fallback per qualunque monitor non riconosciuto sopra (es. da cliente): auto.
+      hl.monitor({ output = "",      mode = "preferred", position = "auto", scale = 1 })
+      hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1 })
+
+      -- Stato dinamico di eDP-1 (attivo/disabilitato), gestito da hyprLidSync.
+      -- Va DOPO la lista statica sopra così la sua regola per eDP-1 vince.
+      local dynamic_monitors = os.getenv("HOME") .. "/.local/state/hypr/monitors-dynamic.lua"
+      local f = io.open(dynamic_monitors, "r")
+      if f then
+        f:close()
+        local ok, err = pcall(dofile, dynamic_monitors)
+        if not ok then
+          hl.exec_cmd("notify-send 'Hyprland' 'monitors-dynamic.lua: " .. tostring(err):gsub("'", "") .. "'")
+        end
+      end
+
+      hl.config({
+        input = {
+          touchpad = {
+            natural_scroll = true,
+            tap_to_click = true,
+          },
+        },
+      })
+
+      -- dms viene avviato dal suo servizio systemd (programs.dms-shell.systemd.enable = true).
+      hl.on("hyprland.start", function()
+        hl.exec_cmd("syncthing serve --no-browser --logfile=default")
+        hl.exec_cmd("wl-paste --watch cliphist store")
+        hl.exec_cmd("${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1")
+        -- Nixdatifier: app standalone + tray icon (generazioni, update flake, store Nix).
+        hl.exec_cmd("nixdatifier --autostart")
+        -- Sincronizza subito lo stato di eDP-1 in base al coperchio, poi resta in
+        -- ascolto per ri-sincronizzare quando i monitor esterni compaiono/spariscono
+        -- (vedi definizione di hyprLidWatch sopra).
+        hl.exec_cmd("${hyprLidWatch}")
+      end)
+
+      -- Lid switch: hyprLidSync applica/disapplica eDP-1 (idempotente, sopravvive a
+      -- reload) SOLO se un altro monitor è già attivo (dock), puramente per il layout
+      -- degli output. La sospensione vera e propria (incluso il non-sospendere quando
+      -- docked) è gestita da systemd-logind, non da qui — vedi hosts/NIXMAULT/configuration.nix.
+      -- Il lock schermo prima di una sospensione reale lo fa già hypridle via before_sleep_cmd.
+      hl.bind("switch:on:Lid Switch",  hl.dsp.exec_cmd("${hyprLidSync}"), { locked = true })
+      hl.bind("switch:off:Lid Switch", hl.dsp.exec_cmd("${hyprLidSync}"), { locked = true })
+
+      -- Screenshot area → file ~/Pictures/Screenshots/ (+ copia in clipboard)
+      hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd(
+        [[bash -c 'mkdir -p ~/Pictures/Screenshots; F=~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png; grimshot save area "$F" && wl-copy < "$F"']]
+      ))
+
+      -- Regole finestra specifiche del laptop
       hl.window_rule({ match = { class = "com.mitchellh.ghostty" }, workspace = "2 silent" })
-      hl.window_rule({ match = { class = "brave-browser" }, workspace = "3 silent" })
-      hl.window_rule({ match = { class = "Spotify" }, workspace = "9 silent" })
-
-      submap = resize
-
-      binde = , H, resizeactive, -10 0
-      binde = , J, resizeactive, 0 10
-      binde = , K, resizeactive, 0 -10
-      binde = , L, resizeactive, 10 0
-      binde = , left, resizeactive, -10 0
-      binde = , down, resizeactive, 0 10
-      binde = , up, resizeactive, 0 -10
-      binde = , right, resizeactive, 10 0
-
-      bind = , RETURN, submap, reset
-      bind = , ESCAPE, submap, reset
-
-      submap = reset
+      hl.window_rule({ match = { class = "brave-browser" },         workspace = "3 silent" })
     '';
   };
 }
