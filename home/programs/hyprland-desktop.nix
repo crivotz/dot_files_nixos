@@ -9,7 +9,9 @@
   wayland.windowManager.hyprland = {
     enable = true;
     xwayland.enable = true;
-    systemd.enable = true;
+    # Con programs.hyprland.withUWSM = true la sessione systemd la gestisce UWSM: il target
+    # hyprland-session.target di Home Manager va in conflitto con graphical-session.target.
+    systemd.enable = false;
     configType = "lua";
 
     extraLuaFiles."hyprland-common" = ./hyprland-common.lua;
@@ -28,6 +30,8 @@
 
       -- dms viene avviato dal suo servizio systemd (programs.dms-shell.systemd.enable = true).
       hl.on("hyprland.start", function()
+        -- Segnala a UWSM che il compositor è pronto (senza, `uwsm start` non completa).
+        hl.exec_cmd("uwsm finalize")
         hl.exec_cmd("syncthing serve --no-browser --logfile=default")
         hl.exec_cmd("wl-paste --watch cliphist store")
         hl.exec_cmd("${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1")
