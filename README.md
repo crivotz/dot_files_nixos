@@ -86,7 +86,29 @@ mkdir -p ~/.config/nix
 echo "experimental-features = nix-command flakes" >> ~/.config/nix/nix.conf
 ```
 
-### 3. Clone this repo
+### 3. Set up SSH keys
+
+Copy your SSH key pair (e.g. from the old machine) into `~/.ssh` and fix permissions, otherwise SSH silently ignores the keys and `git clone` fails with `Permission denied (publickey)`:
+
+```bash
+mkdir -p ~/.ssh
+# copy id_ed25519 / id_ed25519.pub (or your key names) into ~/.ssh, then:
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/id_*          # private keys
+chmod 644 ~/.ssh/*.pub         # public keys
+chown -R $USER: ~/.ssh
+
+# verify (should greet you by GitHub username)
+ssh -T git@github.com
+```
+
+Troubleshooting:
+- Key with a non-standard name: `GIT_SSH_COMMAND="ssh -i ~/.ssh/KEY_NAME" git clone ...`
+- Debug which keys are tried: `ssh -vT git@github.com`
+- Don't run the clone with `sudo` (SSH would look in `/root/.ssh`).
+- Fallback if the repo is public: clone via HTTPS (`https://github.com/crivotz/dot_files_nixos`).
+
+### 4. Clone this repo
 
 ```bash
 nix-shell -p git
@@ -95,7 +117,7 @@ git clone git@github.com:crivotz/dot_files_nixos ~/dot_files_nixos
 
 `nubem_dot_files` and `nv-ide` are cloned automatically by `home.activation` on the first `nixos-rebuild switch` and kept up to date with pull on subsequent runs.
 
-### 4. Link hardware-configuration.nix
+### 5. Link hardware-configuration.nix
 
 ```bash
 # desktop
@@ -104,13 +126,13 @@ cp /etc/nixos/hardware-configuration.nix ~/dot_files_nixos/hosts/NIXMAU/hardware
 cp /etc/nixos/hardware-configuration.nix ~/dot_files_nixos/hosts/NIXMAULT/hardware-configuration.nix
 ```
 
-### 5. Apply the configuration
+### 6. Apply the configuration
 
 ```bash
-sudo nixos-rebuild switch --flake ~/dot_files_nixos --impure
+sudo nixos-rebuild switch --flake ~/dot_files_nixos#NIXMAULT --impure
 ```
 
-### 6. Post-rebuild setup (once only)
+### 7. Post-rebuild setup (once only)
 
 ```bash
 # Neovim: disable Mason on NixOS
@@ -124,7 +146,7 @@ EOF
 echo "lua/plugins/nix-mason-override.lua" >> ~/.nv-ide/.gitignore
 ```
 
-### 7. Reboot
+### 8. Reboot
 
 ```bash
 sudo reboot
