@@ -35,7 +35,6 @@
     hyprpicker
     cloc
     lazygit
-    lazydocker
     gh           # GitHub CLI
     git-ftp
     overmind     # process manager (Procfile)

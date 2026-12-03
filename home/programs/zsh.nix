@@ -50,6 +50,18 @@
 
     shellAliases = {
       df = "duf";
+      # AnyDesk: il daemon non parte al boot, si attiva solo a mano.
+      nix-anydesk-on = "sudo systemctl start anydesk";
+      nix-anydesk-off = "sudo systemctl stop anydesk";
+      nix-anydesk-status = "systemctl status anydesk";
+      # SSH server: non parte al boot, si attiva solo a mano.
+      nix-ssh-on = "sudo systemctl start sshd";
+      nix-ssh-off = "sudo systemctl stop sshd";
+      nix-ssh-status = "systemctl status sshd";
+      # Avahi (mDNS/stampanti): sul laptop non parte al boot, si attiva solo a mano.
+      nix-avahi-on = "sudo systemctl start avahi-daemon.socket avahi-daemon.service";
+      nix-avahi-off = "sudo systemctl stop avahi-daemon.service avahi-daemon.socket";
+      nix-avahi-status = "systemctl status avahi-daemon.service avahi-daemon.socket";
     };
 
     history = {

@@ -129,10 +129,11 @@
 
   # AnyDesk: remote desktop daemon (unattended access).
   # No NixOS module exists for anydesk; run the daemon via a plain systemd service.
+  # Avvio solo manuale (nessun wantedBy): `sudo systemctl start anydesk` / `stop anydesk`.
   systemd.services.anydesk = {
     description = "AnyDesk remote desktop daemon";
     after = [ "network.target" ];
-    wantedBy = [ "multi-user.target" ];
+    wantedBy = [ ];
     serviceConfig = {
       ExecStart = "${pkgs.anydesk}/bin/anydesk --service";
       Restart = "on-failure";
@@ -148,10 +149,8 @@
       "networkmanager"
       "audio"
       "video"
-      "docker"
       "lp"           # printing
       "lpadmin"      # manage printers via CUPS web UI
-      "input"        # raw input device access (needed by some Wayland tools)
       "plugdev"      # unprivileged USB device access via udisks2
     ];
     shell = pkgs.zsh;
@@ -192,56 +191,52 @@
     ];
   };
 
-  virtualisation.docker.enable = true;
+  # Docker rimosso (non utilizzato): il gruppo docker equivale a root senza password.
 
-  # Local PostgreSQL for devenv projects. mkOverride 10 wins over the default priority (1000),
-  # replacing pg_hba.conf with a fully-trusted local config so devenv doesn't need passwords.
-  services.postgresql = {
-    enable = true;
-    package = pkgs.postgresql_16;
-    authentication = pkgs.lib.mkOverride 10 ''
-      # TYPE  DATABASE  USER  ADDRESS       METHOD
-      local   all       all                 trust
-      host    all       all   127.0.0.1/32  trust
-      host    all       all   ::1/128       trust
-    '';
-    ensureUsers = [
-      {
-        name = "mauro";
-        # Superuser role lets devenv projects create/drop databases without extra grants.
-        ensureClauses.superuser = true;
-      }
-    ];
-  };
+  # PostgreSQL di sistema rimosso: ogni progetto usa il proprio services.postgres via devenv
+  # (vedi devenv-example/devenv.nix).
 
   # SSH server with password auth disabled; key-only access enforced.
+  # Installato ma NON avviato al boot: si attiva a mano con `nix-ssh-on` (vedi home/programs/zsh.nix).
   services.openssh = {
     enable = true;
     settings = {
       PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+      PermitRootLogin = "no";
       AllowUsers = [ "mauro" ];
     };
   };
+  systemd.services.sshd.wantedBy = pkgs.lib.mkForce [ ];
 
   # Bans IPs after repeated failed SSH login attempts.
   services.fail2ban.enable = true;
 
-  # NTP via Italian national time institute (INRIM) servers.
-  services.ntp = {
+  # Sincronizzazione oraria con systemd-timesyncd (client SNTP minimale, al posto del legacy ntpd)
+  # verso i server dell'istituto nazionale INRIM.
+  services.timesyncd = {
     enable = true;
     servers = [ "ntp1.inrim.it" "ntp2.inrim.it" ];
   };
+
+  # Solo gli utenti del gruppo wheel (mauro) possono eseguire il binario sudo.
+  security.sudo.execWheelOnly = true;
 
   # CUPS printing with foomatic-db for generic PostScript/PCL driver support.
   services.printing.enable = true;
   services.printing.drivers = [ pkgs.foomatic-db ];
 
   # Avahi enables mDNS (.local hostnames) and automatic printer discovery for CUPS.
+  # Sul laptop NON parte al boot (evita di esporre mDNS sulle reti pubbliche): si attiva a mano
+  # con `nix-avahi-on` (vedi home/programs/zsh.nix). Va disattivato anche il socket, altrimenti
+  # un client che si collega a /run/avahi-daemon/socket riavvierebbe il demone da solo.
   services.avahi = {
     enable = true;
     nssmdns4 = true;
     openFirewall = true;
   };
+  systemd.services.avahi-daemon.wantedBy = pkgs.lib.mkForce [ ];
+  systemd.sockets.avahi-daemon.wantedBy = pkgs.lib.mkForce [ ];
 
   # udisks2 is the system daemon that lets unprivileged users mount removable drives.
   # udiskie (started per-user by home-manager) calls udisks2 for automounting.
@@ -336,7 +331,7 @@
   nix = {
     settings = {
       experimental-features = [ "nix-command" "flakes" ];
-      trusted-users = [ "root" "mauro" ];
+      trusted-users = [ "root" ];
       # Binary caches for nixpkgs, devenv, and nix-community (neovim nightly, etc.).
       substituters = [
         "https://cache.nixos.org"
@@ -366,7 +361,9 @@
     text = ''
       for user in mauro; do
         src="/home/$user/.face"
-        if [ -f "$src" ]; then
+        # Gira come root: ignora symlink e file non dell'utente, altrimenti un utente
+        # potrebbe far copiare in una cartella pubblica file riservati (es. .face -> /etc/...).
+        if [ -f "$src" ] && [ ! -L "$src" ] && [ "$(stat -c %U "$src")" = "$user" ]; then
           install -Dm644 "$src" "/var/lib/AccountsService/icons/$user"
           dest="/var/lib/AccountsService/users/$user"
           mkdir -p /var/lib/AccountsService/users

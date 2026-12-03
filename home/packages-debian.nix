@@ -19,7 +19,6 @@
 
     # Not packaged in Debian at all
     lazygit
-    lazydocker
     yazi
     overmind
     croc
