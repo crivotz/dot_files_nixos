@@ -28,11 +28,15 @@ in
     ssh_environment="$HOME/.ssh/environment-$(cat /etc/hostname 2>/dev/null)"
     [ -f "$ssh_environment" ] && source "$ssh_environment" > /dev/null
     unset ssh_environment
-    export GIT_SSH_COMMAND="${pkgs.openssh}/bin/ssh -i $HOME/.ssh/id_ed25519 -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+    # ~/.ssh/config (Host *) forces IdentityAgent to the 1Password socket, which overrides
+    # SSH_AUTH_SOCK. Force the agent from environment-$HOST so the passphrase-protected key is used.
+    agent_opt=""
+    [ -n "$SSH_AUTH_SOCK" ] && agent_opt="-o IdentityAgent=$SSH_AUTH_SOCK"
+    export GIT_SSH_COMMAND="${pkgs.openssh}/bin/ssh -i $HOME/.ssh/id_ed25519 $agent_opt -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
     sync() {
       local repo=$1 dest=$2
       if [ ! -d "$dest" ]; then
-        $DRY_RUN_CMD ${pkgs.git}/bin/git clone "git@github.com:crivotz/$repo.git" "$dest"
+        $DRY_RUN_CMD ${pkgs.git}/bin/git clone "git@github.com:crivotz/$repo.git" "$dest" || echo "WARNING: clone failed for $repo ($dest) - see git error above" >&2
       else
         $DRY_RUN_CMD ${pkgs.git}/bin/git -C "$dest" pull --ff-only || echo "WARNING: sync failed for $repo ($dest) - see git error above" >&2
       fi
@@ -40,20 +44,20 @@ in
     sync nubem_dot_files "$HOME/.nubem_dot_files"
     sync nv-ide          "$HOME/.nv-ide"
     sync gcheck          "$HOME/.gcheck"
-    if [ ! -L "$HOME/.config/nvim" ]; then
+    if [ ! -L "$HOME/.config/nvim" ] && [ -d "$HOME/.nv-ide" ]; then
       $DRY_RUN_CMD rm -rf "$HOME/.config/nvim"
       $DRY_RUN_CMD ln -s "$HOME/.nv-ide" "$HOME/.config/nvim"
     fi
-    if [ ! -L "$HOME/.config/tmuxp" ]; then
+    if [ ! -L "$HOME/.config/tmuxp" ] && [ -d "$HOME/.nubem_dot_files/tmuxp" ]; then
       $DRY_RUN_CMD rm -rf "$HOME/.config/tmuxp"
       $DRY_RUN_CMD ln -s "$HOME/.nubem_dot_files/tmuxp" "$HOME/.config/tmuxp"
     fi
-    if [ ! -L "$HOME/.config/gcheck" ]; then
+    if [ ! -L "$HOME/.config/gcheck" ] && [ -d "$HOME/.nubem_dot_files/gcheck" ]; then
       $DRY_RUN_CMD rm -rf "$HOME/.config/gcheck"
       $DRY_RUN_CMD ln -s "$HOME/.nubem_dot_files/gcheck" "$HOME/.config/gcheck"
     fi
     $DRY_RUN_CMD mkdir -p "$HOME/.local/bin"
-    if [ ! -L "$HOME/.local/bin/gcheck" ]; then
+    if [ ! -L "$HOME/.local/bin/gcheck" ] && [ -f "$HOME/.gcheck/gcheck.sh" ]; then
       $DRY_RUN_CMD ln -sf "$HOME/.gcheck/gcheck.sh" "$HOME/.local/bin/gcheck"
     fi
   '';
